@@ -18,6 +18,38 @@ logger = logging.getLogger(__name__)
 VALID_STATUSES = {"taslak", "gonderildi", "kabul", "red", "suresi_doldu", "teslim_edildi"}
 
 
+def _assign_line_ids(items):
+    """Ensure every item has a stable line_id. Mutates list; returns True if changed."""
+    changed = False
+    for it in items or []:
+        if not it.get("line_id"):
+            it["line_id"] = uid()
+            changed = True
+    return changed
+
+
+async def _ensure_line_ids_and_migrate(db, q):
+    """Backfill line_ids and migrate legacy index-based delivered_items to
+    delivered_line_ids. Persists if anything changed. Returns the quote."""
+    items = q.get("items", [])
+    changed = _assign_line_ids(items)
+    if "delivered_line_ids" not in q:
+        old = q.get("delivered_items")
+        if old:
+            q["delivered_line_ids"] = [items[i]["line_id"] for i in old if isinstance(i, int) and 0 <= i < len(items)]
+        else:
+            q["delivered_line_ids"] = []
+        changed = True
+    if changed:
+        await db.quotes.update_one(
+            {"id": q["id"]},
+            {"$set": {"items": items, "delivered_line_ids": q["delivered_line_ids"]},
+             "$unset": {"delivered_items": ""}},
+        )
+        q.pop("delivered_items", None)
+    return q
+
+
 class PdfShareRequest(BaseModel):
     pdf_base64: str
 
@@ -202,6 +234,7 @@ def build_quotes_router(db):
         q = await db.quotes.find_one({"id": quote_id}, {"_id": 0})
         if not q:
             raise HTTPException(status_code=404, detail="Teklif bulunamadı")
+        q = await _ensure_line_ids_and_migrate(db, q)
         if q.get("customer_id"):
             cust = await db.customers.find_one({"id": q["customer_id"]}, {"_id": 0})
             q["customer"] = cust
@@ -239,6 +272,8 @@ def build_quotes_router(db):
         doc["revision_number"] = 0
         totals = compute_totals(doc["items"], doc["vat_rate"], doc["discount_rate"])
         doc.update(totals)
+        _assign_line_ids(doc["items"])
+        doc["delivered_line_ids"] = []
         await db.quotes.insert_one(doc)
         doc.pop("_id", None)
         return doc
@@ -252,6 +287,12 @@ def build_quotes_router(db):
         if "status" in update and update["status"] not in VALID_STATUSES:
             raise HTTPException(status_code=400, detail="Geçersiz durum")
         update["updated_at"] = datetime.now(timezone.utc).isoformat()
+        if "items" in update:
+            _assign_line_ids(update["items"])
+            # keep delivered flags only for lines that still exist
+            live_ids = {it.get("line_id") for it in update["items"]}
+            prev_delivered = existing.get("delivered_line_ids", [])
+            update["delivered_line_ids"] = [lid for lid in prev_delivered if lid in live_ids]
         merged = {**existing, **update}
         totals = compute_totals(
             merged.get("items", []),
@@ -268,20 +309,22 @@ def build_quotes_router(db):
         q = await db.quotes.find_one({"id": quote_id}, {"_id": 0})
         if not q:
             raise HTTPException(status_code=404, detail="Teklif bulunamadı")
+        q = await _ensure_line_ids_and_migrate(db, q)
         items = q.get("items", [])
         valid = [i for i in body.indexes if 0 <= i < len(items)]
         if not valid:
             raise HTTPException(status_code=400, detail="Ürün seçilmedi")
         seq = int(q.get("delivery_note_seq", 0)) + 1
         delivery_no = f"{q.get('quote_no')}-L{seq}"
-        delivered = sorted(set(q.get("delivered_items", [])) | set(valid))
+        new_ids = [items[i]["line_id"] for i in valid]
+        delivered = sorted(set(q.get("delivered_line_ids", [])) | set(new_ids))
         now = datetime.now(timezone.utc).isoformat()
         await db.quotes.update_one({"id": quote_id}, {"$set": {
-            "delivered_items": delivered,
+            "delivered_line_ids": delivered,
             "delivery_note_seq": seq,
             "updated_at": now,
         }})
-        return {"delivery_no": delivery_no, "seq": seq, "delivered_items": delivered, "indexes": valid}
+        return {"delivery_no": delivery_no, "seq": seq, "delivered_line_ids": delivered, "indexes": valid}
 
     @router.post("/{quote_id}/revise")
     async def create_revision(quote_id: str, user=Depends(current_user)):

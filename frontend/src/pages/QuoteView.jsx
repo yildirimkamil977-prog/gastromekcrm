@@ -276,7 +276,7 @@ export default function QuoteView() {
   };
 
   const dnx = DN_L[lang] || DN_L.tr;
-  const deliveredSet = new Set(quote?.delivered_items || []);
+  const deliveredSet = new Set(quote?.delivered_line_ids || []);
 
   const openDn = () => { setDnSel(new Set()); setDnWarn(false); setDnNote(""); setDnShowNote(false); setDnLang(lang === "tr" ? "tr" : "de"); setDnOpen(true); };
   const toggleDnItem = (i) => setDnSel((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); setDnWarn(false); return n; });
@@ -284,7 +284,7 @@ export default function QuoteView() {
   const doCreateDeliveryNote = async () => {
     const idxs = Array.from(dnSel).sort((a, b) => a - b);
     if (!idxs.length) { toast.error(dnx.none); return; }
-    const hasDelivered = idxs.some((i) => deliveredSet.has(i));
+    const hasDelivered = idxs.some((i) => deliveredSet.has(quote.items[i]?.line_id));
     if (hasDelivered && !dnWarn) { setDnWarn(true); return; }
     setGenerating(true);
     try {
@@ -420,7 +420,7 @@ export default function QuoteView() {
               </div>
               <div className="border border-zinc-200 rounded-lg divide-y divide-zinc-100">
                 {(quote.items || []).map((it, i) => {
-                  const isDel = deliveredSet.has(i);
+                  const isDel = deliveredSet.has(it.line_id);
                   return (
                     <label key={i} className="flex items-center gap-3 p-2.5 cursor-pointer hover:bg-zinc-50" data-testid={`dn-item-${i}`}>
                       <Checkbox checked={dnSel.has(i)} onCheckedChange={() => toggleDnItem(i)} data-testid={`dn-check-${i}`} />
@@ -455,7 +455,7 @@ export default function QuoteView() {
                   <div className="flex items-center gap-2 text-amber-800 font-semibold text-sm"><AlertTriangle size={15} />{dnx.warnTitle}</div>
                   <p className="text-xs text-amber-700 mt-1">{dnx.warnBody}</p>
                   <ul className="text-xs text-amber-800 mt-2 list-disc pl-5">
-                    {Array.from(dnSel).filter((i) => deliveredSet.has(i)).map((i) => (<li key={i}>{quote.items[i]?.title}</li>))}
+                    {Array.from(dnSel).filter((i) => deliveredSet.has(quote.items[i]?.line_id)).map((i) => (<li key={i}>{quote.items[i]?.title}</li>))}
                   </ul>
                 </div>
               )}
@@ -566,7 +566,7 @@ export default function QuoteView() {
             <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold mb-3 flex items-center gap-1.5"><Truck size={13} className="text-brand" />{dnx.statusTitle}</div>
             <div className="space-y-1.5">
               {(quote.items || []).map((it, i) => {
-                const isDel = deliveredSet.has(i);
+                const isDel = deliveredSet.has(it.line_id);
                 return (
                   <div key={i} className="flex items-center justify-between gap-2 text-sm" data-testid={`delivery-status-item-${i}`}>
                     <span className="truncate text-zinc-700">{it.title}</span>

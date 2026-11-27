@@ -80,6 +80,7 @@ class ProductOut(BaseModel):
 
 # ===== Quote =====
 class QuoteItem(BaseModel):
+    line_id: Optional[str] = None  # stable per-line id for delivery tracking across edits
     product_id: Optional[str] = None
     code: str = ""
     title: str

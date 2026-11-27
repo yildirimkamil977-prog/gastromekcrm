@@ -1,3 +1,9 @@
+## Round 35 — FIX delivery tracking mixed up after editing quote items (2026-06-XX)
+- BUG: delivered state stored as item INDEXES; editing a quote (add/remove item) shifted indexes so the "delivered" flag pointed to the wrong product.
+- FIX: each quote item now gets a stable `line_id` (uuid). Delivery tracking uses `delivered_line_ids` instead of indexes. quotes.py: _assign_line_ids on create/update; _ensure_line_ids_and_migrate on get_quote + delivery-note (backfills line_ids and migrates legacy index-based delivered_items → delivered_line_ids, one-time persist + unset old field). On item update, delivered_line_ids pruned to lines that still exist. QuoteItem model gained line_id (round-trips through QuoteForm via spread).
+- Frontend QuoteView: deliveredSet from delivered_line_ids; all checks by it.line_id (dialog list, warning, status card, pre-create warning).
+- Verified via curl: inserting a new item at the front keeps the flag on the originally-delivered product (no shift); legacy delivered_items=[1] migrates correctly to the right line on first GET.
+
 ## Round 34 — 'Teslim Edildi/Geliefert' quote status + vertical feature chips (2026-06-XX)
 - New quote status 'teslim_edildi' (TR 'Teslim Edildi' / DE 'Geliefert', emerald badge). Added to: backend VALID_STATUSES (quotes.py), StatusBadge MAP, QuoteView STATUS_KEYS, i18n status blocks (both). Verified via curl (PUT status=teslim_edildi persists).
 - QuoteForm item features chips now stack vertically (flex-col items-start) instead of wrapping side-by-side.
