@@ -277,6 +277,10 @@ export default function QuoteView() {
 
   const dnx = DN_L[lang] || DN_L.tr;
   const deliveredSet = new Set(quote?.delivered_line_ids || []);
+  const deliveryDates = {};
+  (quote?.delivery_log || []).forEach((e) => { (deliveryDates[e.line_id] = deliveryDates[e.line_id] || []).push(e); });
+  const fmtDelDate = (iso) => new Date(iso).toLocaleDateString(lang === "tr" ? "tr-TR" : "de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const delDatesText = (lid) => (deliveryDates[lid] || []).map((e) => fmtDelDate(e.at)).join(", ");
 
   const openDn = () => { setDnSel(new Set()); setDnWarn(false); setDnNote(""); setDnShowNote(false); setDnLang(lang === "tr" ? "tr" : "de"); setDnOpen(true); };
   const toggleDnItem = (i) => setDnSel((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); setDnWarn(false); return n; });
@@ -432,7 +436,12 @@ export default function QuoteView() {
                           <span>× {Number(it.quantity) || 0}</span>
                         </div>
                       </div>
-                      {isDel && <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5 shrink-0" data-testid={`dn-delivered-badge-${i}`}><PackageCheck size={11} />{dnx.delivered}</span>}
+                      {isDel && (
+                        <div className="flex flex-col items-end gap-0.5 shrink-0">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5" data-testid={`dn-delivered-badge-${i}`}><PackageCheck size={11} />{dnx.delivered}</span>
+                          {delDatesText(it.line_id) && <span className="text-[10px] text-zinc-500" data-testid={`dn-delivered-date-${i}`}>{delDatesText(it.line_id)}</span>}
+                        </div>
+                      )}
                     </label>
                   );
                 })}
@@ -455,7 +464,7 @@ export default function QuoteView() {
                   <div className="flex items-center gap-2 text-amber-800 font-semibold text-sm"><AlertTriangle size={15} />{dnx.warnTitle}</div>
                   <p className="text-xs text-amber-700 mt-1">{dnx.warnBody}</p>
                   <ul className="text-xs text-amber-800 mt-2 list-disc pl-5">
-                    {Array.from(dnSel).filter((i) => deliveredSet.has(quote.items[i]?.line_id)).map((i) => (<li key={i}>{quote.items[i]?.title}</li>))}
+                    {Array.from(dnSel).filter((i) => deliveredSet.has(quote.items[i]?.line_id)).map((i) => (<li key={i}>{quote.items[i]?.title}{delDatesText(quote.items[i]?.line_id) && ` (${delDatesText(quote.items[i]?.line_id)})`}</li>))}
                   </ul>
                 </div>
               )}
@@ -571,7 +580,12 @@ export default function QuoteView() {
                   <div key={i} className="flex items-center justify-between gap-2 text-sm" data-testid={`delivery-status-item-${i}`}>
                     <span className="truncate text-zinc-700">{it.title}</span>
                     {isDel
-                      ? <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5 shrink-0"><PackageCheck size={11} />{dnx.delivered}</span>
+                      ? (
+                        <div className="flex flex-col items-end gap-0.5 shrink-0">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-100 rounded-full px-2 py-0.5"><PackageCheck size={11} />{dnx.delivered}</span>
+                          {delDatesText(it.line_id) && <span className="text-[10px] text-zinc-500 whitespace-nowrap" data-testid={`delivery-status-date-${i}`}>{delDatesText(it.line_id)}</span>}
+                        </div>
+                      )
                       : <span className="text-[10px] font-medium text-zinc-500 bg-zinc-100 rounded-full px-2 py-0.5 shrink-0">{dnx.notDelivered}</span>}
                   </div>
                 );

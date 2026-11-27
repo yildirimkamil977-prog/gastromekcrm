@@ -293,6 +293,7 @@ def build_quotes_router(db):
             live_ids = {it.get("line_id") for it in update["items"]}
             prev_delivered = existing.get("delivered_line_ids", [])
             update["delivered_line_ids"] = [lid for lid in prev_delivered if lid in live_ids]
+            update["delivery_log"] = [e for e in existing.get("delivery_log", []) if e.get("line_id") in live_ids]
         merged = {**existing, **update}
         totals = compute_totals(
             merged.get("items", []),
@@ -319,11 +320,11 @@ def build_quotes_router(db):
         new_ids = [items[i]["line_id"] for i in valid]
         delivered = sorted(set(q.get("delivered_line_ids", [])) | set(new_ids))
         now = datetime.now(timezone.utc).isoformat()
-        await db.quotes.update_one({"id": quote_id}, {"$set": {
-            "delivered_line_ids": delivered,
-            "delivery_note_seq": seq,
-            "updated_at": now,
-        }})
+        log_entries = [{"line_id": lid, "delivery_no": delivery_no, "at": now} for lid in new_ids]
+        await db.quotes.update_one({"id": quote_id}, {
+            "$set": {"delivered_line_ids": delivered, "delivery_note_seq": seq, "updated_at": now},
+            "$push": {"delivery_log": {"$each": log_entries}},
+        })
         return {"delivery_no": delivery_no, "seq": seq, "delivered_line_ids": delivered, "indexes": valid}
 
     @router.post("/{quote_id}/revise")
