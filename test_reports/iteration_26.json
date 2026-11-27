@@ -1,0 +1,20 @@
+{
+  "summary": "Tested picking the delivery date for a Lieferschein. Backend: 12/12 pytest tests passed (7 regression tests plus 5 new ones). POST /delivery-note with date '2026-11-20' stores and returns at='2026-11-20T12:00:00+00:00'. Without a date, or with date:null, it uses the current time. The dates 'abc', '2026-13-01' and '20.11.2026' return 400 and leave delivery_log, delivered_line_ids and delivery_note_seq unchanged. A legacy quote (delivered_items:[1]) that was edited to add an item and then delivered for the new item shows only the new item in the log, and item 1 stays delivered with no date. A status-only PUT on a legacy quote that was never opened with GET keeps the legacy delivered status, so the iteration_25 minor issue is fixed. Frontend (German UI): dn-date-input defaults to today (2026-11-27). After changing it to 2026-11-20 and creating a note for item A, the hidden #delivery-note-root showed 'Lieferdatum: 20.11.2026' and Lieferschein-GM-202611-0001-L1.pdf downloaded. The sidebar delivery-status-date-0 shows '20.11.2026 (L1)'; B and C show 'Offen'. Legacy quote in the UI: item 1 shows 'Geliefert' with no date and nothing crashes. Edit (add a custom item) and save keeps item 1 delivered without a date. In the dialog, dn-delivered-badge-1 is shown and dn-delivered-date-1 is not. A new note for item 2 shows '27.11.2026 (L1)' only on item 2. No page errors.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "POST /api/quotes/{id}/delivery-note", "issue": "Future dates are accepted without any check (e.g. 2030-01-01). This may be intended."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [{"screen": "Lieferschein dialog", "issues": ["dn-date-input is the browser's native date picker, so its format follows the browser locale (shown as mm/dd/yyyy in the en-US test browser) and not de/tr. Consider the shadcn Calendar/Popover or setting a matching lang attribute."]}]
+  },
+  "test_report_links": ["/app/backend/tests/test_delivery_tracking.py", "/app/test_reports/pytest/delivery_tracking_26.xml"],
+  "action_items": ["Optional: replace the native date input with the shadcn date picker so the format is de/tr", "Optional: limit or warn about future delivery dates"],
+  "critical_code_review_comments": ["Saving the date at 12:00 UTC avoids timezone day-shift in the de/tr display, which is good.", "Date validation runs before the DB write, so a bad date makes no partial update."],
+  "updated_files": ["/app/backend/tests/test_delivery_tracking.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None kept. The TEST quotes created through the API and the TEST_legacy_* Mongo documents were deleted by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: export REACT_APP_BACKEND_URL=... MONGO_URL=mongodb://localhost:27017 DB_NAME=aricrm_db; pytest tests/test_delivery_tracking.py -p no:xdist. To check the PDF date, read the inner_text of #delivery-note-root while the download is in progress. The Turkish UI was not checked in the browser."
+}

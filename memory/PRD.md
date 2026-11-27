@@ -114,3 +114,4 @@ See /app/memory/test_credentials.md (preview: admin@arigastro.com / admin123).
 - Teklif detayında "Teslimat durumu" kartında ve irsaliye penceresinde gönderilen ürünlerin yanında tarih + irsaliye no (örn. 27.11.2026 (L1)) gösterilir; tekrar gönderim uyarısında da tarih yazar.
 - Ürün silinince o ürünün log kayıtları da silinir. PUT öncesi eski kayıt migrasyonu çalışır; tekrarlanan line_id'ler yeniden üretilir.
 - Test: iteration_25 (backend 7/7, frontend akışı geçti).
+- 2026-11-27: İrsaliye penceresinde gönderim tarihi seçimi (varsayılan bugün); seçilen tarih log'a ve irsaliye PDF'ine yazılır. Eski teslimatlar tarihsiz kalır, düzenleme güvenli (iteration_26: 12/12 backend, UI geçti).

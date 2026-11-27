@@ -426,7 +426,7 @@ export default function QuoteView() {
               </div>
               <div className="flex items-center gap-3">
                 <Label className="text-sm">{dnx.dateLabel}</Label>
-                <Input type="date" value={dnDate} onChange={(e) => setDnDate(e.target.value)} className="w-44 h-9" data-testid="dn-date-input" />
+                <Input type="date" lang={lang === "tr" ? "tr-TR" : "de-DE"} value={dnDate} onChange={(e) => setDnDate(e.target.value)} className="w-44 h-9" data-testid="dn-date-input" />
               </div>
               <div className="border border-zinc-200 rounded-lg divide-y divide-zinc-100">
                 {(quote.items || []).map((it, i) => {

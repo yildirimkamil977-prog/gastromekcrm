@@ -192,3 +192,88 @@ def test_legacy_migration(s, customer_id):
     finally:
         db.quotes.delete_one({"id": qid})
         mc.close()
+
+
+# --- delivery date (iteration 26): explicit date, default now, invalid date
+def test_delivery_note_with_date(s, customer_id, created):
+    q = _create(s, customer_id, created, ["TEST_A", "TEST_B"])
+    r = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [0], "date": "2026-11-20"}, timeout=30)
+    assert r.status_code == 200, r.text
+    assert r.json()["at"] == "2026-11-20T12:00:00+00:00"
+    g = _get(s, q["id"])
+    assert g["delivery_log"][0]["at"] == "2026-11-20T12:00:00+00:00"
+    assert _delivered_titles(g) == ["TEST_A"]
+
+
+def test_delivery_note_without_date_uses_now(s, customer_id, created):
+    q = _create(s, customer_id, created, ["TEST_A"])
+    before = datetime.now(timezone.utc)
+    r = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [0]}, timeout=30)
+    assert r.status_code == 200
+    at = datetime.fromisoformat(r.json()["at"])
+    assert abs((at - before).total_seconds()) < 120
+    r = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [0], "date": None}, timeout=30)
+    assert r.status_code == 200
+    assert abs((datetime.fromisoformat(r.json()["at"]) - before).total_seconds()) < 120
+
+
+def test_delivery_note_invalid_date(s, customer_id, created):
+    q = _create(s, customer_id, created, ["TEST_A"])
+    for bad in ["abc", "2026-13-01", "20.11.2026"]:
+        r = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [0], "date": bad}, timeout=30)
+        assert r.status_code == 400, (bad, r.text)
+    g = _get(s, q["id"])
+    assert g.get("delivery_log", []) == [] and g["delivered_line_ids"] == []
+    assert int(g.get("delivery_note_seq", 0)) == 0
+
+
+def test_legacy_then_new_dated_delivery(s, customer_id):
+    mc = MongoClient(os.environ.get("MONGO_URL"))
+    db = mc[os.environ.get("DB_NAME")]
+    qid = f"TEST_legacy_{uuid.uuid4().hex[:8]}"
+    now = datetime.now(timezone.utc).isoformat()
+    db.quotes.insert_one({
+        "id": qid, "quote_no": f"TEST-LEG-{qid[-4:]}", "customer_id": customer_id, "currency": "EUR",
+        "vat_rate": 19, "discount_rate": 0, "valid_until": "2026-12-31", "notes": "", "status": "kabul",
+        "items": [_item("TEST_L0"), _item("TEST_L1"), _item("TEST_L2")],
+        "delivered_items": [1], "issue_date": now, "created_at": now, "updated_at": now,
+        "revision_of": None, "revision_number": 0,
+    })
+    try:
+        # PUT before any GET (legacy) adding an item
+        g = _get(s, qid)
+        r = s.put(f"{API}/quotes/{qid}", json={"items": g["items"] + [_item("TEST_L3")]}, timeout=30)
+        assert r.status_code == 200
+        g2 = _get(s, qid)
+        assert _delivered_titles(g2) == ["TEST_L1"]
+        assert g2.get("delivery_log", []) == []
+        r = s.post(f"{API}/quotes/{qid}/delivery-note", json={"indexes": [3], "date": "2026-11-20"}, timeout=30)
+        assert r.status_code == 200 and r.json()["delivery_no"].endswith("-L1")
+        g3 = _get(s, qid)
+        assert sorted(_delivered_titles(g3)) == ["TEST_L1", "TEST_L3"]
+        assert _log_titles(g3) == ["TEST_L3"]
+    finally:
+        db.quotes.delete_one({"id": qid})
+        mc.close()
+
+
+def test_legacy_put_without_prior_get(s, customer_id):
+    mc = MongoClient(os.environ.get("MONGO_URL"))
+    db = mc[os.environ.get("DB_NAME")]
+    qid = f"TEST_legacy_{uuid.uuid4().hex[:8]}"
+    now = datetime.now(timezone.utc).isoformat()
+    items = [_item("TEST_L0"), _item("TEST_L1")]
+    db.quotes.insert_one({
+        "id": qid, "quote_no": f"TEST-LEG-{qid[-4:]}", "customer_id": customer_id, "currency": "EUR",
+        "vat_rate": 0, "discount_rate": 0, "valid_until": "2026-12-31", "notes": "", "status": "taslak",
+        "items": items, "delivered_items": [1], "issue_date": now, "created_at": now, "updated_at": now,
+        "revision_of": None, "revision_number": 0,
+    })
+    try:
+        r = s.put(f"{API}/quotes/{qid}", json={"status": "kabul"}, timeout=30)
+        assert r.status_code == 200
+        g = _get(s, qid)
+        assert _delivered_titles(g) == ["TEST_L1"]
+    finally:
+        db.quotes.delete_one({"id": qid})
+        mc.close()
