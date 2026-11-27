@@ -337,6 +337,45 @@ def build_quotes_router(db):
         })
         return {"delivery_no": delivery_no, "seq": seq, "delivered_line_ids": delivered, "indexes": valid, "at": at}
 
+    class DeliveryDateUpdate(BaseModel):
+        date: str
+
+    def _parse_day(value: str) -> str:
+        try:
+            return datetime.strptime(value, "%Y-%m-%d").replace(hour=12, tzinfo=timezone.utc).isoformat()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Geçersiz tarih")
+
+    async def _quote_with_delivery(quote_id: str, delivery_no: str):
+        q = await db.quotes.find_one({"id": quote_id}, {"_id": 0})
+        if not q:
+            raise HTTPException(status_code=404, detail="Teklif bulunamadı")
+        q = await _ensure_line_ids_and_migrate(db, q)
+        if not any(e.get("delivery_no") == delivery_no for e in q.get("delivery_log", [])):
+            raise HTTPException(status_code=404, detail="Gönderim bulunamadı")
+        return q
+
+    @router.put("/{quote_id}/deliveries/{delivery_no}")
+    async def update_delivery_date(quote_id: str, delivery_no: str, body: DeliveryDateUpdate, user=Depends(current_user)):
+        q = await _quote_with_delivery(quote_id, delivery_no)
+        at = _parse_day(body.date)
+        log = [{**e, "at": at} if e.get("delivery_no") == delivery_no else e for e in q.get("delivery_log", [])]
+        await db.quotes.update_one({"id": quote_id}, {"$set": {"delivery_log": log, "updated_at": datetime.now(timezone.utc).isoformat()}})
+        return {"ok": True, "delivery_log": log}
+
+    @router.delete("/{quote_id}/deliveries/{delivery_no}")
+    async def delete_delivery(quote_id: str, delivery_no: str, user=Depends(current_user)):
+        q = await _quote_with_delivery(quote_id, delivery_no)
+        removed = {e["line_id"] for e in q["delivery_log"] if e.get("delivery_no") == delivery_no}
+        log = [e for e in q["delivery_log"] if e.get("delivery_no") != delivery_no]
+        still_logged = {e["line_id"] for e in log}
+        delivered = [lid for lid in q.get("delivered_line_ids", []) if lid not in removed or lid in still_logged]
+        await db.quotes.update_one({"id": quote_id}, {"$set": {
+            "delivery_log": log, "delivered_line_ids": delivered,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }})
+        return {"ok": True, "delivery_log": log, "delivered_line_ids": delivered}
+
     @router.post("/{quote_id}/revise")
     async def create_revision(quote_id: str, user=Depends(current_user)):
         parent = await db.quotes.find_one({"id": quote_id}, {"_id": 0})

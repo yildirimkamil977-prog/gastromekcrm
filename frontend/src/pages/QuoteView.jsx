@@ -6,6 +6,7 @@ import { PageBand, FullBleed } from "../components/Blueprint";
 import StatusBadge from "../components/StatusBadge";
 import QuotePDFTemplate from "../components/QuotePDFTemplate";
 import DeliveryNoteTemplate from "../components/DeliveryNoteTemplate";
+import { DeliveryHistory } from "../components/DeliveryHistory";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import {
@@ -598,6 +599,7 @@ export default function QuoteView() {
               })}
             </div>
           </div>
+          <DeliveryHistory quote={quote} lang={lang} onChanged={load} />
           {customer && (
             <div className="bg-white border border-zinc-200 p-5">
               <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold mb-2">{t("pdf.toCustomer")}</div>
