@@ -1,0 +1,26 @@
+{
+  "summary": "Tested editing a delivery date and deleting a delivery. Backend: 17 of 18 pytest tests passed (12 regression plus 6 new). The one failure is a minor legacy edge case. PUT /deliveries/{no} with date 2026-11-15 changed 'at' only for that delivery's log entries; the other delivery stayed at 2026-11-05. The dates abc, 2026-02-30, 15.11.2026 and '' return 400 and change nothing. An unknown delivery_no or quote returns 404 for PUT and DELETE. Both endpoints need login (401/403 without it). DELETE: an item only in L1 goes back to not delivered. An item in both L1 and L2 stays delivered with only the L2 entry. delivery_note_seq stays at 2, so the next note is L3. Deleting the same delivery again returns 404. A legacy delivered item with no log entry stays delivered after an unrelated delivery is deleted. UI (German): the delivery-history-card is hidden for a quote with no delivery_log. Creating a note in the dialog with dn-date-input=2026-11-10 still works: Lieferschein-GM-202611-0001-L1.pdf downloads and the sidebar shows '10.11.2026 (L1)'. The card then shows 'L1 10.11.2026' and the item title. The edit pencil fills the input with 2026-11-10, and cancel leaves the date unchanged. Saving 2026-11-15 updates both delivery-history-date-L1 and delivery-status-date-0 ('15.11.2026 (L1)') and survives a reload. Delete: dismissing the confirm keeps the delivery. Accepting it ('Lieferung L2 wirklich löschen? ...') removes L2: item A shows only L1 and item B goes back to 'Offen'. Deleting L1 then hides the card, item A shows 'Offen' and the toast 'Lieferung gelöscht' appears. No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "DELETE /api/quotes/{id}/deliveries/{delivery_no}", "issue": "Edge case: an item already delivered under the old system (legacy delivered_items, no log entry) can also be included in a new delivery note. Deleting that new note removes the item from delivered_line_ids, so its legacy delivered status is lost. RCA: delete_delivery keeps a removed line only if it is still in the remaining log, but legacy deliveries have no log entries. Fix: when the legacy migration runs, record which lines were delivered (for example legacy_delivered_line_ids, or an undated log entry with delivery_no 'legacy') and keep those lines on delete. Reproduced by test_delete_delivery_legacy_redelivered."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [{"screen": "Delivery history edit", "issues": ["It uses the browser's native date input, the same as dn-date-input. Its format follows the browser locale, not de/tr. This is optional and carried over from iteration 26."]}]
+  },
+  "test_report_links": ["/app/backend/tests/test_delivery_tracking.py", "/app/test_reports/pytest/delivery_tracking_27.xml"],
+  "action_items": ["Optional/minor: keep the legacy delivered status when a delivery that re-delivered a legacy item is deleted (see backend minor issue)"],
+  "critical_code_review_comments": [
+    "The date is validated before the DB write, and the 12:00 UTC time matches create_delivery_note. The quote-level read-modify-write of delivery_log can lose a concurrent update, which is acceptable for this CRM.",
+    "The frontend uses encodeURIComponent on delivery_no and window.confirm for delete. The delete button is disabled while busy, but the edit pencil is not."
+  ],
+  "updated_files": ["/app/backend/tests/test_delivery_tracking.py"],
+  "success_rate": {"backend": "94% (17/18, the only failure is a minor legacy edge case)", "frontend": "100%"},
+  "seed_data_creation": "None kept. The two TEST_ui27 quotes and the TEST_legacy_* documents were deleted by id. The pytest-created quotes are deleted by the fixture.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: export REACT_APP_BACKEND_URL=... MONGO_URL=mongodb://localhost:27017 DB_NAME=aricrm_db; pytest tests/test_delivery_tracking.py -p no:xdist. test_delete_delivery_legacy_redelivered is expected to fail until the legacy edge case is fixed. For UI delete tests, handle window.confirm with page.on('dialog') and import asyncio."
+}

@@ -277,3 +277,110 @@ def test_legacy_put_without_prior_get(s, customer_id):
     finally:
         db.quotes.delete_one({"id": qid})
         mc.close()
+
+
+# --- iteration 27: edit delivery date / delete delivery
+def _two_deliveries(s, customer_id, created):
+    q = _create(s, customer_id, created, ["TEST_A", "TEST_B", "TEST_C"])
+    r1 = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [0, 1], "date": "2026-11-01"}, timeout=30)
+    r2 = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [1, 2], "date": "2026-11-05"}, timeout=30)
+    assert r1.status_code == 200 and r2.status_code == 200
+    return q, r1.json()["delivery_no"], r2.json()["delivery_no"]
+
+
+def test_update_delivery_date(s, customer_id, created):
+    q, l1, l2 = _two_deliveries(s, customer_id, created)
+    r = s.put(f"{API}/quotes/{q['id']}/deliveries/{l1}", json={"date": "2026-11-15"}, timeout=30)
+    assert r.status_code == 200, r.text
+    g = _get(s, q["id"])
+    for e in g["delivery_log"]:
+        exp = "2026-11-15T12:00:00+00:00" if e["delivery_no"] == l1 else "2026-11-05T12:00:00+00:00"
+        assert e["at"] == exp, e
+    assert len(g["delivery_log"]) == 4
+
+
+def test_update_delivery_date_errors(s, customer_id, created):
+    q, l1, l2 = _two_deliveries(s, customer_id, created)
+    for bad in ["abc", "2026-02-30", "15.11.2026", ""]:
+        r = s.put(f"{API}/quotes/{q['id']}/deliveries/{l1}", json={"date": bad}, timeout=30)
+        assert r.status_code == 400, (bad, r.status_code, r.text)
+    r = s.put(f"{API}/quotes/{q['id']}/deliveries/XX-L9", json={"date": "2026-11-15"}, timeout=30)
+    assert r.status_code == 404
+    r = s.put(f"{API}/quotes/nonexistent-xyz/deliveries/{l1}", json={"date": "2026-11-15"}, timeout=30)
+    assert r.status_code == 404
+    r = s.delete(f"{API}/quotes/{q['id']}/deliveries/XX-L9", timeout=30)
+    assert r.status_code == 404
+    g = _get(s, q["id"])
+    assert sorted(e["at"][:10] for e in g["delivery_log"]) == ["2026-11-01", "2026-11-01", "2026-11-05", "2026-11-05"]
+
+
+def test_delete_delivery(s, customer_id, created):
+    q, l1, l2 = _two_deliveries(s, customer_id, created)
+    r = s.delete(f"{API}/quotes/{q['id']}/deliveries/{l1}", timeout=30)
+    assert r.status_code == 200, r.text
+    g = _get(s, q["id"])
+    assert sorted(_delivered_titles(g)) == ["TEST_B", "TEST_C"]  # A only in L1 -> open
+    assert all(e["delivery_no"] == l2 for e in g["delivery_log"])
+    assert sorted(_log_titles(g)) == ["TEST_B", "TEST_C"]
+    assert int(g["delivery_note_seq"]) == 2
+    r = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [0]}, timeout=30)
+    assert r.status_code == 200 and r.json()["delivery_no"].endswith("-L3")
+    # delete again -> 404
+    assert s.delete(f"{API}/quotes/{q['id']}/deliveries/{l1}", timeout=30).status_code == 404
+
+
+def test_delete_delivery_keeps_legacy(s, customer_id):
+    mc = MongoClient(os.environ.get("MONGO_URL"))
+    db = mc[os.environ.get("DB_NAME")]
+    qid = f"TEST_legacy_{uuid.uuid4().hex[:8]}"
+    now = datetime.now(timezone.utc).isoformat()
+    db.quotes.insert_one({
+        "id": qid, "quote_no": f"TEST-LEG-{qid[-4:]}", "customer_id": customer_id, "currency": "EUR",
+        "vat_rate": 0, "discount_rate": 0, "valid_until": "2026-12-31", "notes": "", "status": "kabul",
+        "items": [_item("TEST_L0"), _item("TEST_L1"), _item("TEST_L2")],
+        "delivered_items": [1], "issue_date": now, "created_at": now, "updated_at": now,
+        "revision_of": None, "revision_number": 0,
+    })
+    try:
+        r = s.post(f"{API}/quotes/{qid}/delivery-note", json={"indexes": [2]}, timeout=30)
+        no = r.json()["delivery_no"]
+        r = s.delete(f"{API}/quotes/{qid}/deliveries/{no}", timeout=30)
+        assert r.status_code == 200
+        g = _get(s, qid)
+        assert _delivered_titles(g) == ["TEST_L1"]
+        assert g["delivery_log"] == []
+    finally:
+        db.quotes.delete_one({"id": qid})
+        mc.close()
+
+
+def test_delete_delivery_legacy_redelivered(s, customer_id):
+    """Edge: legacy-delivered item that is also in a new delivery; deleting the new one."""
+    mc = MongoClient(os.environ.get("MONGO_URL"))
+    db = mc[os.environ.get("DB_NAME")]
+    qid = f"TEST_legacy_{uuid.uuid4().hex[:8]}"
+    now = datetime.now(timezone.utc).isoformat()
+    db.quotes.insert_one({
+        "id": qid, "quote_no": f"TEST-LEG-{qid[-4:]}", "customer_id": customer_id, "currency": "EUR",
+        "vat_rate": 0, "discount_rate": 0, "valid_until": "2026-12-31", "notes": "", "status": "kabul",
+        "items": [_item("TEST_L0"), _item("TEST_L1")],
+        "delivered_items": [1], "issue_date": now, "created_at": now, "updated_at": now,
+        "revision_of": None, "revision_number": 0,
+    })
+    try:
+        r = s.post(f"{API}/quotes/{qid}/delivery-note", json={"indexes": [1]}, timeout=30)
+        no = r.json()["delivery_no"]
+        s.delete(f"{API}/quotes/{qid}/deliveries/{no}", timeout=30)
+        g = _get(s, qid)
+        print("legacy+redelivered after delete:", _delivered_titles(g))
+        assert _delivered_titles(g) == ["TEST_L1"], "legacy delivered status lost"
+    finally:
+        db.quotes.delete_one({"id": qid})
+        mc.close()
+
+
+def test_delivery_endpoints_require_auth():
+    r = requests.put(f"{API}/quotes/x/deliveries/y", json={"date": "2026-11-15"}, timeout=30)
+    assert r.status_code in (401, 403)
+    r = requests.delete(f"{API}/quotes/x/deliveries/y", timeout=30)
+    assert r.status_code in (401, 403)

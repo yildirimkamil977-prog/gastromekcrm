@@ -322,6 +322,8 @@ def build_quotes_router(db):
         seq = int(q.get("delivery_note_seq", 0)) + 1
         delivery_no = f"{q.get('quote_no')}-L{seq}"
         new_ids = [items[i]["line_id"] for i in valid]
+        logged = {e.get("line_id") for e in q.get("delivery_log", [])}
+        legacy = [lid for lid in new_ids if lid in q.get("delivered_line_ids", []) and lid not in logged]
         delivered = sorted(set(q.get("delivered_line_ids", [])) | set(new_ids))
         now = datetime.now(timezone.utc).isoformat()
         at = now
@@ -334,6 +336,7 @@ def build_quotes_router(db):
         await db.quotes.update_one({"id": quote_id}, {
             "$set": {"delivered_line_ids": delivered, "delivery_note_seq": seq, "updated_at": now},
             "$push": {"delivery_log": {"$each": log_entries}},
+            "$addToSet": {"legacy_delivered_line_ids": {"$each": legacy}},
         })
         return {"delivery_no": delivery_no, "seq": seq, "delivered_line_ids": delivered, "indexes": valid, "at": at}
 
@@ -368,7 +371,7 @@ def build_quotes_router(db):
         q = await _quote_with_delivery(quote_id, delivery_no)
         removed = {e["line_id"] for e in q["delivery_log"] if e.get("delivery_no") == delivery_no}
         log = [e for e in q["delivery_log"] if e.get("delivery_no") != delivery_no]
-        still_logged = {e["line_id"] for e in log}
+        still_logged = {e["line_id"] for e in log} | set(q.get("legacy_delivered_line_ids", []))
         delivered = [lid for lid in q.get("delivered_line_ids", []) if lid not in removed or lid in still_logged]
         await db.quotes.update_one({"id": quote_id}, {"$set": {
             "delivery_log": log, "delivered_line_ids": delivered,

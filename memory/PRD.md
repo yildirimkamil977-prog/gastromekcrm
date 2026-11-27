@@ -115,3 +115,4 @@ See /app/memory/test_credentials.md (preview: admin@arigastro.com / admin123).
 - Ürün silinince o ürünün log kayıtları da silinir. PUT öncesi eski kayıt migrasyonu çalışır; tekrarlanan line_id'ler yeniden üretilir.
 - Test: iteration_25 (backend 7/7, frontend akışı geçti).
 - 2026-11-27: İrsaliye penceresinde gönderim tarihi seçimi (varsayılan bugün); seçilen tarih log'a ve irsaliye PDF'ine yazılır. Eski teslimatlar tarihsiz kalır, düzenleme güvenli (iteration_26: 12/12 backend, UI geçti).
+- 2026-11-27: Gönderim Geçmişi kartı (DeliveryHistory.jsx): her irsaliyenin (L1, L2..) tarihini düzeltme ve gönderimi silme. Endpoints PUT/DELETE /api/quotes/{id}/deliveries/{delivery_no}. Silmede eski (tarihsiz) teslimatlar korunur (legacy_delivered_line_ids). iteration_27 + pytest 18/18.
