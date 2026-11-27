@@ -1,0 +1,34 @@
+{
+  "summary": "Tested the delivery-tracking fix (stable line_id + delivered_line_ids + delivery_log) and the new delivery date display. Backend: 7/7 pytest tests passed. They cover create assigning line_ids, delivery-note marking items and logging {line_id, delivery_no, at}, invalid and out-of-range indexes (400/404), inserting items at the start and middle keeping status and date on the right item, deleting a non-delivered item and a delivered item, a status-only PUT keeping delivery state, and migration of a legacy delivered_items:[1] quote inserted straight into Mongo (migrated to the correct item and the legacy key removed in the DB). Frontend: one full UI flow in German passed. I created a quote with 3 items through the API, made a Lieferschein for item B in the UI (PDF Lieferschein-GM-202611-0001-L1.pdf downloaded), and the sidebar showed 'Geliefert' plus 27.11.2026 only on B. I then edited the quote (deleted A, added a custom item at the end) and saved: B stayed delivered with its date at index 0, C and the custom item were 'Offen'. The dialog showed dn-delivered-badge-0 and dn-delivered-date-0 only for B. Re-selecting B showed dn-warning listing 'TEST_UI_B (27.11.2026)' and the button changed to 'Fortfahren'. Continuing downloaded the L2 PDF. No page errors. All test quotes were deleted.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/quotes/{id}", "issue": "On a legacy quote that has never been opened with GET (still has delivered_items and no delivered_line_ids), a PUT with items sets delivered_line_ids=[] and leaves delivered_items in place, so the later migration on GET is skipped and the legacy delivered status is lost. The UI always runs GET before editing, so this is low risk. Fix: call _ensure_line_ids_and_migrate(db, existing) at the start of update_quote."},
+      {"endpoint": "POST /api/quotes/{id}/revise", "issue": "A new revision copies the parent's delivered_line_ids, delivery_log and delivery_note_seq, so it opens already marked as delivered. This may be intended, but it needs a product decision."},
+      {"endpoint": "PUT /api/quotes/{id}", "issue": "The server does not check that line_ids are unique. If a client sends two items with the same line_id, both show as delivered. The current UI cannot create duplicates."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "QuoteView Lieferstatus card / dialog", "issues": ["If the same item is delivered twice on the same day, the date is repeated ('27.11.2026, 27.11.2026'). Consider removing duplicate dates or showing the delivery number (e.g. L1/L2) next to each date."]}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_delivery_tracking.py", "/app/test_reports/pytest/delivery_tracking.xml"],
+  "action_items": [
+    "Optional: in update_quote, migrate the existing legacy quote (_ensure_line_ids_and_migrate) before computing delivered_line_ids",
+    "Optional: decide whether revisions should inherit the delivery state",
+    "Optional: remove duplicate same-day dates or show the delivery number in the date text"
+  ],
+  "critical_code_review_comments": [
+    "QuoteForm keeps line_id through the {...x} spread on load and save, as expected. New items have no line_id and get one from the server.",
+    "QuoteForm only adds items at the end, so inserting at the start or middle was tested only through the API."
+  ],
+  "updated_files": ["/app/backend/tests/test_delivery_tracking.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "None. The temporary TEST_ quotes and the TEST_legacy_* Mongo document were deleted by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: export REACT_APP_BACKEND_URL=... MONGO_URL=mongodb://localhost:27017 DB_NAME=aricrm_db; pytest tests/test_delivery_tracking.py -p no:xdist. The tests use the first existing customer and do not create customers. The Turkish UI ('Gönderildi') was checked in the code only, not in the browser."
+}

@@ -280,7 +280,7 @@ export default function QuoteView() {
   const deliveryDates = {};
   (quote?.delivery_log || []).forEach((e) => { (deliveryDates[e.line_id] = deliveryDates[e.line_id] || []).push(e); });
   const fmtDelDate = (iso) => new Date(iso).toLocaleDateString(lang === "tr" ? "tr-TR" : "de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
-  const delDatesText = (lid) => (deliveryDates[lid] || []).map((e) => fmtDelDate(e.at)).join(", ");
+  const delDatesText = (lid) => (deliveryDates[lid] || []).map((e) => `${fmtDelDate(e.at)} (${(e.delivery_no || "").split("-").pop()})`).join(", ");
 
   const openDn = () => { setDnSel(new Set()); setDnWarn(false); setDnNote(""); setDnShowNote(false); setDnLang(lang === "tr" ? "tr" : "de"); setDnOpen(true); };
   const toggleDnItem = (i) => setDnSel((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); setDnWarn(false); return n; });

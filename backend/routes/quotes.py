@@ -21,10 +21,12 @@ VALID_STATUSES = {"taslak", "gonderildi", "kabul", "red", "suresi_doldu", "tesli
 def _assign_line_ids(items):
     """Ensure every item has a stable line_id. Mutates list; returns True if changed."""
     changed = False
+    seen = set()
     for it in items or []:
-        if not it.get("line_id"):
+        if not it.get("line_id") or it["line_id"] in seen:
             it["line_id"] = uid()
             changed = True
+        seen.add(it["line_id"])
     return changed
 
 
@@ -283,6 +285,7 @@ def build_quotes_router(db):
         existing = await db.quotes.find_one({"id": quote_id}, {"_id": 0})
         if not existing:
             raise HTTPException(status_code=404, detail="Teklif bulunamadı")
+        existing = await _ensure_line_ids_and_migrate(db, existing)
         update = {k: v for k, v in body.model_dump().items() if v is not None}
         if "status" in update and update["status"] not in VALID_STATUSES:
             raise HTTPException(status_code=400, detail="Geçersiz durum")

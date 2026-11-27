@@ -108,3 +108,9 @@ Turkish/German B2B CRM for Gastromek (endüstriyel mutfak ekipmanları): custome
 
 ## Test Credentials
 See /app/memory/test_credentials.md (preview: admin@arigastro.com / admin123).
+
+## 2026-11-27 — Gönderim tarihleri
+- Her irsaliye oluşturulduğunda `quotes.delivery_log` içine {line_id, delivery_no, at} kaydı eklenir.
+- Teklif detayında "Teslimat durumu" kartında ve irsaliye penceresinde gönderilen ürünlerin yanında tarih + irsaliye no (örn. 27.11.2026 (L1)) gösterilir; tekrar gönderim uyarısında da tarih yazar.
+- Ürün silinince o ürünün log kayıtları da silinir. PUT öncesi eski kayıt migrasyonu çalışır; tekrarlanan line_id'ler yeniden üretilir.
+- Test: iteration_25 (backend 7/7, frontend akışı geçti).

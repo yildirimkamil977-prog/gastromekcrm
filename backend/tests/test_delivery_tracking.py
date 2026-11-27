@@ -1,0 +1,194 @@
+"""Delivery-note (Lieferschein/İrsaliye) tracking: stable line_id, delivered_line_ids, delivery_log."""
+import os
+import uuid
+from datetime import datetime, timezone
+
+import pytest
+import requests
+from pymongo import MongoClient
+
+BASE_URL = os.environ.get("REACT_APP_BACKEND_URL").rstrip("/")
+API = f"{BASE_URL}/api"
+ADMIN_EMAIL = "admin@arigastro.com"
+ADMIN_PASSWORD = "admin123"
+
+
+@pytest.fixture(scope="module")
+def s():
+    sess = requests.Session()
+    r = sess.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}, timeout=30)
+    if r.status_code != 200:
+        pytest.skip("login failed")
+    return sess
+
+
+@pytest.fixture(scope="module")
+def customer_id(s):
+    r = s.get(f"{API}/customers", params={"page_size": 1}, timeout=30)
+    assert r.status_code == 200
+    d = r.json()
+    items = d.get("items", d) if isinstance(d, dict) else d
+    assert items, "no customers"
+    return items[0]["id"]
+
+
+@pytest.fixture(scope="module")
+def created(s):
+    ids = []
+    yield ids
+    for qid in ids:
+        s.delete(f"{API}/quotes/{qid}", timeout=30)
+
+
+def _item(title, price=10):
+    return {"title": title, "code": title, "quantity": 1, "unit_price": price, "features": []}
+
+
+def _create(s, customer_id, created, titles):
+    r = s.post(f"{API}/quotes", json={
+        "customer_id": customer_id, "valid_until": "2026-12-31", "currency": "EUR",
+        "notes": "TEST_delivery", "items": [_item(t) for t in titles],
+    }, timeout=30)
+    assert r.status_code == 200, r.text
+    q = r.json()
+    created.append(q["id"])
+    return q
+
+
+def _get(s, qid):
+    r = s.get(f"{API}/quotes/{qid}", timeout=30)
+    assert r.status_code == 200
+    return r.json()
+
+
+def _delivered_titles(q):
+    ids = set(q.get("delivered_line_ids", []))
+    return [it["title"] for it in q["items"] if it["line_id"] in ids]
+
+
+def _log_titles(q):
+    m = {it["line_id"]: it["title"] for it in q["items"]}
+    return [m.get(e["line_id"]) for e in q.get("delivery_log", [])]
+
+
+# --- create assigns line ids
+def test_create_assigns_line_ids(s, customer_id, created):
+    q = _create(s, customer_id, created, ["TEST_A", "TEST_B", "TEST_C"])
+    lids = [it["line_id"] for it in q["items"]]
+    assert all(isinstance(x, str) and x for x in lids)
+    assert len(set(lids)) == 3
+    assert q["delivered_line_ids"] == []
+    g = _get(s, q["id"])
+    assert [it["line_id"] for it in g["items"]] == lids
+    assert "delivered_items" not in g
+
+
+# --- delivery note marks delivered + log
+def test_delivery_note_marks_and_logs(s, customer_id, created):
+    q = _create(s, customer_id, created, ["TEST_A", "TEST_B", "TEST_C"])
+    r = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [1]}, timeout=30)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["delivery_no"].endswith("-L1") and d["seq"] == 1 and d["indexes"] == [1]
+    g = _get(s, q["id"])
+    assert _delivered_titles(g) == ["TEST_B"]
+    assert len(g["delivery_log"]) == 1
+    e = g["delivery_log"][0]
+    assert e["line_id"] == g["items"][1]["line_id"] and e["delivery_no"] == d["delivery_no"]
+    datetime.fromisoformat(e["at"])
+    assert "delivered_items" not in g
+    # second delivery of same item -> second log entry, seq 2
+    r2 = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [1, 2, 99]}, timeout=30)
+    assert r2.status_code == 200 and r2.json()["indexes"] == [1, 2] and r2.json()["delivery_no"].endswith("-L2")
+    g = _get(s, q["id"])
+    assert sorted(_delivered_titles(g)) == ["TEST_B", "TEST_C"]
+    assert _log_titles(g) == ["TEST_B", "TEST_B", "TEST_C"]
+
+
+def test_delivery_note_invalid(s, customer_id, created):
+    q = _create(s, customer_id, created, ["TEST_A"])
+    r = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [5, -1]}, timeout=30)
+    assert r.status_code == 400
+    r = s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": []}, timeout=30)
+    assert r.status_code == 400
+    r = s.post(f"{API}/quotes/nonexistent-xyz/delivery-note", json={"indexes": [0]}, timeout=30)
+    assert r.status_code == 404
+
+
+# --- edits: insert at start/middle keeps delivered on right item
+def test_edit_insert_keeps_status(s, customer_id, created):
+    q = _create(s, customer_id, created, ["TEST_A", "TEST_B", "TEST_C"])
+    s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [1]}, timeout=30)
+    g = _get(s, q["id"])
+    items = g["items"]
+    new_items = [_item("TEST_NEW0")] + items[:2] + [_item("TEST_MID")] + items[2:]
+    r = s.put(f"{API}/quotes/{q['id']}", json={"items": new_items}, timeout=30)
+    assert r.status_code == 200, r.text
+    g2 = _get(s, q["id"])
+    assert [it["title"] for it in g2["items"]] == ["TEST_NEW0", "TEST_A", "TEST_B", "TEST_MID", "TEST_C"]
+    assert _delivered_titles(g2) == ["TEST_B"]
+    assert _log_titles(g2) == ["TEST_B"]
+    assert g2["delivery_log"][0]["at"] == g["delivery_log"][0]["at"]
+    assert all(it.get("line_id") for it in g2["items"])
+
+
+# --- edits: delete delivered item removes flag & log; delete non-delivered keeps others
+def test_edit_delete(s, customer_id, created):
+    q = _create(s, customer_id, created, ["TEST_A", "TEST_B", "TEST_C", "TEST_D"])
+    s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [1, 3]}, timeout=30)
+    g = _get(s, q["id"])
+    items = g["items"]
+    # delete non-delivered A (index 0)
+    r = s.put(f"{API}/quotes/{q['id']}", json={"items": items[1:]}, timeout=30)
+    assert r.status_code == 200
+    g2 = _get(s, q["id"])
+    assert _delivered_titles(g2) == ["TEST_B", "TEST_D"]
+    # delete delivered B
+    items2 = [it for it in g2["items"] if it["title"] != "TEST_B"]
+    r = s.put(f"{API}/quotes/{q['id']}", json={"items": items2}, timeout=30)
+    assert r.status_code == 200
+    g3 = _get(s, q["id"])
+    assert [it["title"] for it in g3["items"]] == ["TEST_C", "TEST_D"]
+    assert _delivered_titles(g3) == ["TEST_D"]
+    assert _log_titles(g3) == ["TEST_D"]
+    assert len(g3["delivered_line_ids"]) == 1
+
+
+# --- status-only PUT doesn't wipe delivery state
+def test_status_only_put_keeps_delivery(s, customer_id, created):
+    q = _create(s, customer_id, created, ["TEST_A", "TEST_B"])
+    s.post(f"{API}/quotes/{q['id']}/delivery-note", json={"indexes": [0]}, timeout=30)
+    r = s.put(f"{API}/quotes/{q['id']}", json={"status": "kabul"}, timeout=30)
+    assert r.status_code == 200
+    g = _get(s, q["id"])
+    assert g["status"] == "kabul"
+    assert _delivered_titles(g) == ["TEST_A"] and len(g["delivery_log"]) == 1
+
+
+# --- legacy migration
+def test_legacy_migration(s, customer_id):
+    mc = MongoClient(os.environ.get("MONGO_URL", "mongodb://localhost:27017"))
+    db = mc[os.environ.get("DB_NAME", "aricrm_db")]
+    qid = f"TEST_legacy_{uuid.uuid4().hex[:8]}"
+    now = datetime.now(timezone.utc).isoformat()
+    db.quotes.insert_one({
+        "id": qid, "quote_no": f"TEST-LEG-{qid[-4:]}", "customer_id": customer_id, "currency": "EUR",
+        "vat_rate": 0, "discount_rate": 0, "valid_until": "2026-12-31", "notes": "", "status": "taslak",
+        "items": [_item("TEST_L0"), _item("TEST_L1"), _item("TEST_L2")],
+        "delivered_items": [1], "issue_date": now, "created_at": now, "updated_at": now,
+        "revision_of": None, "revision_number": 0,
+    })
+    try:
+        g = _get(s, qid)
+        assert "delivered_items" not in g
+        assert all(it.get("line_id") for it in g["items"])
+        assert _delivered_titles(g) == ["TEST_L1"]
+        raw = db.quotes.find_one({"id": qid})
+        assert "delivered_items" not in raw
+        assert raw["delivered_line_ids"] == [raw["items"][1]["line_id"]]
+        # second GET stable
+        g2 = _get(s, qid)
+        assert [it["line_id"] for it in g2["items"]] == [it["line_id"] for it in g["items"]]
+    finally:
+        db.quotes.delete_one({"id": qid})
+        mc.close()
