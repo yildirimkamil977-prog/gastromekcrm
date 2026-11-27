@@ -32,7 +32,7 @@ const DN_L = {
     warnTitle: "Bereits gelieferte Positionen", warnBody: "Folgende Positionen wurden bereits per Lieferschein geliefert. Möchten Sie fortfahren?",
     continue: "Fortfahren", create: "Erstellen & Herunterladen", cancel: "Abbrechen", none: "Bitte mindestens eine Position auswählen.",
     createBtn: "Lieferschein", statusTitle: "Lieferstatus", notDelivered: "Offen",
-    addNote: "Notiz hinzufügen", noteLabel: "Hinweise / Besonderheiten", notePlaceholder: "Besondere Hinweise zu dieser Lieferung…",
+    dateLabel: "Lieferdatum", addNote: "Notiz hinzufügen", noteLabel: "Hinweise / Besonderheiten", notePlaceholder: "Besondere Hinweise zu dieser Lieferung…",
   },
   tr: {
     title: "İrsaliye Oluştur", subtitle: "Gönderilecek ürünleri seçin (yalnızca bu teklifteki ürünler).",
@@ -40,7 +40,7 @@ const DN_L = {
     warnTitle: "Daha Önce Gönderilen Ürünler", warnBody: "Aşağıdaki ürünler daha önce irsaliye ile gönderildi. Devam etmek istiyor musunuz?",
     continue: "Devam Et", create: "Oluştur & İndir", cancel: "İptal", none: "Lütfen en az bir ürün seçin.",
     createBtn: "İrsaliye", statusTitle: "Sevkiyat Durumu", notDelivered: "Bekliyor",
-    addNote: "Not Ekle", noteLabel: "Notlar / Özel Durumlar", notePlaceholder: "Bu sevkiyata özel notlar…",
+    dateLabel: "Gönderim Tarihi", addNote: "Not Ekle", noteLabel: "Notlar / Özel Durumlar", notePlaceholder: "Bu sevkiyata özel notlar…",
   },
 };
 
@@ -74,6 +74,8 @@ export default function QuoteView() {
   const [dnWarn, setDnWarn] = useState(false);
   const [dnData, setDnData] = useState(null);
   const [dnNote, setDnNote] = useState("");
+  const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const [dnDate, setDnDate] = useState(todayStr());
   const [dnShowNote, setDnShowNote] = useState(false);
 
   const load = async () => {
@@ -282,7 +284,7 @@ export default function QuoteView() {
   const fmtDelDate = (iso) => new Date(iso).toLocaleDateString(lang === "tr" ? "tr-TR" : "de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
   const delDatesText = (lid) => (deliveryDates[lid] || []).map((e) => `${fmtDelDate(e.at)} (${(e.delivery_no || "").split("-").pop()})`).join(", ");
 
-  const openDn = () => { setDnSel(new Set()); setDnWarn(false); setDnNote(""); setDnShowNote(false); setDnLang(lang === "tr" ? "tr" : "de"); setDnOpen(true); };
+  const openDn = () => { setDnSel(new Set()); setDnWarn(false); setDnNote(""); setDnShowNote(false); setDnDate(todayStr()); setDnLang(lang === "tr" ? "tr" : "de"); setDnOpen(true); };
   const toggleDnItem = (i) => setDnSel((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); setDnWarn(false); return n; });
 
   const doCreateDeliveryNote = async () => {
@@ -292,9 +294,9 @@ export default function QuoteView() {
     if (hasDelivered && !dnWarn) { setDnWarn(true); return; }
     setGenerating(true);
     try {
-      const r = await api.post(`/quotes/${id}/delivery-note`, { indexes: idxs });
+      const r = await api.post(`/quotes/${id}/delivery-note`, { indexes: idxs, date: dnDate || null });
       const chosen = idxs.map((i) => quote.items[i]);
-      setDnData({ deliveryNo: r.data.delivery_no, items: chosen, lang: dnLang, note: dnNote });
+      setDnData({ deliveryNo: r.data.delivery_no, items: chosen, lang: dnLang, note: dnNote, date: r.data.at });
       await new Promise((res) => setTimeout(res, 500));
       const pdf = await generatePdf("delivery-note-root");
       pdf.save(`${dnLang === "tr" ? "Irsaliye" : "Lieferschein"}-${r.data.delivery_no}.pdf`);
@@ -421,6 +423,10 @@ export default function QuoteView() {
                     <SelectItem value="tr">🇹🇷 Türkçe</SelectItem>
                   </SelectContent>
                 </Select>
+              </div>
+              <div className="flex items-center gap-3">
+                <Label className="text-sm">{dnx.dateLabel}</Label>
+                <Input type="date" value={dnDate} onChange={(e) => setDnDate(e.target.value)} className="w-44 h-9" data-testid="dn-date-input" />
               </div>
               <div className="border border-zinc-200 rounded-lg divide-y divide-zinc-100">
                 {(quote.items || []).map((it, i) => {
@@ -563,7 +569,7 @@ export default function QuoteView() {
           {/* Hidden delivery-note template — rendered on demand for the İrsaliye/Lieferschein PDF */}
           {dnData && (
             <div aria-hidden="true" style={{ position: "absolute", left: "-99999px", top: 0, width: "210mm" }}>
-              <DeliveryNoteTemplate deliveryNo={dnData.deliveryNo} items={dnData.items} customer={customer} company={company} lang={dnData.lang} quoteNo={quote.quote_no} note={dnData.note} rootId="delivery-note-root" />
+              <DeliveryNoteTemplate deliveryNo={dnData.deliveryNo} items={dnData.items} customer={customer} company={company} lang={dnData.lang} quoteNo={quote.quote_no} note={dnData.note} date={dnData.date} rootId="delivery-note-root" />
             </div>
           )}
         </div>

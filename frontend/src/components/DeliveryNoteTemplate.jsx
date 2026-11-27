@@ -50,7 +50,7 @@ const GREEN = "#70c800";
 
 export default function DeliveryNoteTemplate({
   deliveryNo, items = [], customer, company, lang = "de",
-  quoteNo, note = "", rootId = "delivery-note-root",
+  quoteNo, note = "", date, rootId = "delivery-note-root",
 }) {
   const x = L[lang] || L.de;
   const labelSm = { fontSize: 9, color: "#64748b", whiteSpace: "nowrap", fontWeight: 600 };
@@ -109,7 +109,7 @@ export default function DeliveryNoteTemplate({
               </tr>
               <tr>
                 <td style={{ padding: "3px 8px 3px 0", textAlign: "right", fontWeight: 700 }}>{x.dateLabel}</td>
-                <td style={{ minWidth: 130, textAlign: "left", paddingLeft: 6 }}>{formatDate(new Date().toISOString())}</td>
+                <td style={{ minWidth: 130, textAlign: "left", paddingLeft: 6 }}>{formatDate(date || new Date().toISOString())}</td>
               </tr>
             </tbody>
           </table>

@@ -58,6 +58,7 @@ class PdfShareRequest(BaseModel):
 
 class DeliveryNoteRequest(BaseModel):
     indexes: list[int]
+    date: str | None = None
 
 
 def compute_totals(items, vat_rate: float, discount_rate: float) -> dict:
@@ -323,12 +324,18 @@ def build_quotes_router(db):
         new_ids = [items[i]["line_id"] for i in valid]
         delivered = sorted(set(q.get("delivered_line_ids", [])) | set(new_ids))
         now = datetime.now(timezone.utc).isoformat()
-        log_entries = [{"line_id": lid, "delivery_no": delivery_no, "at": now} for lid in new_ids]
+        at = now
+        if body.date:
+            try:
+                at = datetime.strptime(body.date, "%Y-%m-%d").replace(hour=12, tzinfo=timezone.utc).isoformat()
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Geçersiz tarih")
+        log_entries = [{"line_id": lid, "delivery_no": delivery_no, "at": at} for lid in new_ids]
         await db.quotes.update_one({"id": quote_id}, {
             "$set": {"delivered_line_ids": delivered, "delivery_note_seq": seq, "updated_at": now},
             "$push": {"delivery_log": {"$each": log_entries}},
         })
-        return {"delivery_no": delivery_no, "seq": seq, "delivered_line_ids": delivered, "indexes": valid}
+        return {"delivery_no": delivery_no, "seq": seq, "delivered_line_ids": delivered, "indexes": valid, "at": at}
 
     @router.post("/{quote_id}/revise")
     async def create_revision(quote_id: str, user=Depends(current_user)):
